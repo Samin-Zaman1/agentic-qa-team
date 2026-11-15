@@ -67,6 +67,32 @@ describe('checklists', () => {
     expect(getChecklist(data, c.id).name).toBe('Old');
   });
 
+  it('counts the name limit after trimming', () => {
+    expect(createChecklist(data, { name: ` ${'x'.repeat(LIMITS.name)} ` }).name).toHaveLength(LIMITS.name);
+    expectError(() => createChecklist(data, { name: 'y'.repeat(LIMITS.name + 1) }), 400, /at most 100/);
+  });
+
+  it('rejects a duplicate name on create, ignoring capitals and spaces', () => {
+    createChecklist(data, { name: 'Login' });
+    for (const name of ['Login', 'login', ' Login ']) {
+      expectError(() => createChecklist(data, { name }), 409, /"Login" already exists/);
+    }
+    expect(data.checklists).toHaveLength(1);
+  });
+
+  it('rejects renaming to a name another checklist has', () => {
+    createChecklist(data, { name: 'Login' });
+    const c = createChecklist(data, { name: 'Signup' });
+    expectError(() => renameChecklist(data, c.id, { name: ' Login ' }), 409, /"Login" already exists/);
+    expect(getChecklist(data, c.id).name).toBe('Signup');
+  });
+
+  it('lets a checklist keep its own name or change only its capitals', () => {
+    const c = createChecklist(data, { name: 'Login' });
+    expect(renameChecklist(data, c.id, { name: 'Login' }).name).toBe('Login');
+    expect(renameChecklist(data, c.id, { name: 'LOGIN' }).name).toBe('LOGIN');
+  });
+
   it('deletes a checklist', () => {
     const a = createChecklist(data, { name: 'A' });
     const b = createChecklist(data, { name: 'B' });
@@ -153,6 +179,39 @@ describe('test cases', () => {
   it('returns 404 for a case that does not exist', () => {
     expectError(() => updateCase(data, list.id, 'nope', { status: 'pass' }), 404, /test case/);
     expectError(() => deleteCase(data, list.id, 'nope'), 404);
+  });
+
+  it('rejects a blank or too-long title on edit, counted after trimming', () => {
+    const t = addCase(data, list.id, { title: 'T' });
+    expectError(() => updateCase(data, list.id, t.id, { title: '   ' }), 400, /title is required/);
+    expectError(() => updateCase(data, list.id, t.id, { title: 'x'.repeat(LIMITS.title + 1) }), 400, /at most 200/);
+    expect(updateCase(data, list.id, t.id, { title: ` ${'x'.repeat(LIMITS.title)} ` }).title).toHaveLength(LIMITS.title);
+  });
+
+  it('counts steps, expected and note limits after trimming', () => {
+    const t = addCase(data, list.id, { title: 'T', steps: ` ${'s'.repeat(LIMITS.steps)} ` });
+    expect(t.steps).toHaveLength(LIMITS.steps);
+    expectError(() => addCase(data, list.id, { title: 'U', steps: 's'.repeat(LIMITS.steps + 1) }), 400, /Steps can be at most 5000/);
+    expectError(() => updateCase(data, list.id, t.id, { note: 'n'.repeat(LIMITS.note + 1) }), 400, /Note can be at most 2000/);
+    expect(updateCase(data, list.id, t.id, { note: 'n'.repeat(LIMITS.note) }).note).toHaveLength(LIMITS.note);
+  });
+
+  it('rejects a duplicate title in the same checklist, ignoring capitals and spaces', () => {
+    addCase(data, list.id, { title: 'Login works' });
+    for (const title of ['Login works', 'login works', ' Login works ']) {
+      expectError(() => addCase(data, list.id, { title }), 409, /"Login works"/);
+    }
+    const other = addCase(data, list.id, { title: 'Logout works' });
+    expectError(() => updateCase(data, list.id, other.id, { title: 'LOGIN WORKS' }), 409, /"Login works"/);
+    expect(other.title).toBe('Logout works');
+    expect(getChecklist(data, list.id).cases).toHaveLength(2);
+  });
+
+  it('allows the same title in another checklist, and keeping your own title', () => {
+    const t = addCase(data, list.id, { title: 'Login works' });
+    const second = createChecklist(data, { name: 'Other' });
+    expect(addCase(data, second.id, { title: 'Login works' }).title).toBe('Login works');
+    expect(updateCase(data, list.id, t.id, { title: 'LOGIN works' }).title).toBe('LOGIN works');
   });
 
   it('deletes a case', () => {

@@ -27,7 +27,7 @@ function now() {
 
 function cleanName(name) {
   if (typeof name !== 'string' || name.trim() === '') {
-    throw new ChecklistError('Give the checklist a name.');
+    throw new ChecklistError('A checklist name is required.');
   }
   const trimmed = name.trim();
   if (trimmed.length > LIMITS.name) {
@@ -38,7 +38,7 @@ function cleanName(name) {
 
 function cleanTitle(title) {
   if (typeof title !== 'string' || title.trim() === '') {
-    throw new ChecklistError('A test case needs a title.');
+    throw new ChecklistError('A test case title is required.');
   }
   const trimmed = title.trim();
   if (trimmed.length > LIMITS.title) {
@@ -47,16 +47,32 @@ function cleanTitle(title) {
   return trimmed;
 }
 
-/** Optional text fields (steps, expected, note): missing or null means empty. */
+/** Optional text fields (steps, expected, note): missing or null means empty. Limits count after trimming. */
 function cleanText(value, field, label) {
   if (value === undefined || value === null) return '';
   if (typeof value !== 'string') {
     throw new ChecklistError(`${label} must be text.`);
   }
-  if (value.length > LIMITS[field]) {
+  const trimmed = value.trim();
+  if (trimmed.length > LIMITS[field]) {
     throw new ChecklistError(`${label} can be at most ${LIMITS[field]} characters.`);
   }
-  return value.trim();
+  return trimmed;
+}
+
+/** Same text, ignoring capitals. Callers pass trimmed values. */
+function sameText(a, b) {
+  return a.toLowerCase() === b.toLowerCase();
+}
+
+function checkNameFree(data, name) {
+  const clash = data.checklists.find((c) => sameText(c.name, name));
+  if (clash) throw new ChecklistError(`A checklist named "${clash.name}" already exists.`, 409);
+}
+
+function checkTitleFree(checklist, title, exceptCaseId) {
+  const clash = checklist.cases.find((c) => c.id !== exceptCaseId && sameText(c.title, title));
+  if (clash) throw new ChecklistError(`This checklist already has a test case titled "${clash.title}".`, 409);
 }
 
 function cleanStatus(status) {
@@ -87,7 +103,9 @@ export function getChecklist(data, id) {
 
 export function createChecklist(data, body) {
   const { name } = requireObject(body);
-  const checklist = { id: newId(), name: cleanName(name), createdAt: now(), cases: [] };
+  const cleaned = cleanName(name);
+  checkNameFree(data, cleaned);
+  const checklist = { id: newId(), name: cleaned, createdAt: now(), cases: [] };
   data.checklists.push(checklist);
   return checklist;
 }
@@ -95,7 +113,13 @@ export function createChecklist(data, body) {
 export function renameChecklist(data, id, body) {
   const { name } = requireObject(body);
   const checklist = getChecklist(data, id);
-  checklist.name = cleanName(name);
+  const cleaned = cleanName(name);
+  // Keeping your own name, or only changing its capitals, is fine.
+  if (!sameText(cleaned, checklist.name)) {
+    const clash = data.checklists.find((c) => c !== checklist && c.name === cleaned);
+    if (clash) throw new ChecklistError(`A checklist named "${clash.name}" already exists.`, 409);
+  }
+  checklist.name = cleaned;
   return checklist;
 }
 
@@ -125,6 +149,7 @@ export function addCase(data, checklistId, body) {
     note: '',
     updatedAt: now(),
   };
+  checkTitleFree(checklist, testCase.title);
   checklist.cases.push(testCase);
   return testCase;
 }
@@ -137,13 +162,8 @@ export function updateCase(data, checklistId, caseId, body) {
 
   const changes = {};
   if ('title' in body) {
-    if (typeof body.title !== 'string' || body.title === '') {
-      throw new ChecklistError('A test case needs a title.');
-    }
-    if (body.title.length > LIMITS.title) {
-      throw new ChecklistError(`Test case titles can be at most ${LIMITS.title} characters.`);
-    }
-    changes.title = body.title.trim();
+    changes.title = cleanTitle(body.title);
+    checkTitleFree(checklist, changes.title, testCase.id);
   }
   if ('steps' in body) changes.steps = cleanText(body.steps, 'steps', 'Steps');
   if ('expected' in body) changes.expected = cleanText(body.expected, 'expected', 'Expected result');
